@@ -1738,6 +1738,13 @@ impl AppState {
                 ResolveError::LocalMissing(path.to_owned())
             });
         }
+        // A SoundCloud track resolves through crates/soundcloud, not InnerTube (sc.rs).
+        if crate::sc::is_soundcloud(video_id) {
+            return crate::sc::playback_data(video_id)
+            .await
+            .map_err(ResolveError::SoundCloudFailed);
+        }
+
         // Callers asking for the same id at once take turns, and every turn after the first finds
         // the first one's URL in the cache just below instead of asking YouTube again.
         let turn = resolve_turn(&self.resolving, video_id);
