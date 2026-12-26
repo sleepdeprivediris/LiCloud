@@ -39,3 +39,24 @@ pub async fn playback_data(video_id: &str) -> Result<PlaybackData, String> {
        stream_client: "soundcloud".to_owned(),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_ids() {
+        assert!(is_soundcloud("SOUNDCLOUD:2444399448"));
+        assert!(!is_soundcloud("dQw4w9WgXcQ"));
+        assert_eq!(track_id("SOUNDCLOUD:2444399448"), Some(2444399448));
+        assert_eq!(track_id("SOUNDCLOUD:notanumber"), None);
+    }
+
+    #[tokio::test]
+    async fn resolves_a_real_track() {
+        let data = playback_data("SOUNDCLOUD:2444399448").await.unwrap();
+        println!("{}", data.stream_url);
+        assert!(data.stream_url.starts_with("https://"));
+        assert_eq!(data.stream_client, "soundcloud");
+    }
+}
