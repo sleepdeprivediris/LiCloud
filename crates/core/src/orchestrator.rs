@@ -87,6 +87,9 @@ pub enum ResolveError {
     /// A local file that was in the library but is no longer on disk (context: local.rs).
     #[error("this file is no longer on your disk: {0}")]
     LocalMissing(String),
+    /// A SoundCloud track whose stream could not be resolved (context: sc.rs).
+    #[error("SoundCloud could not play this track ({0})")]
+    SoundCloudFailed(String),
     /// Nothing answered at all: no client's `/player` call came back, and neither did the
     /// rustypipe net. That is the network, a dead proxy or a captive portal, and it says nothing
     /// about this particular track, so the queue must not skip past it or drop it.
