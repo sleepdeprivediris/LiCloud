@@ -48,12 +48,28 @@ fn encode_query(s: &str) -> String {
         .replace('=', "%3D")
 }
 
-/// Search SoundCloud for tracks matching `query` and return a list of track titles.
-pub async fn search_tracks(query: &str) -> Result<Vec<String>, Box<dyn std::error::Error + Send + Sync>> {
+/// A SoundCloud track returned by search.
+#[derive(Debug, Clone)]
+pub struct ScTrack {
+    pub id: u64,
+    pub title: String,
+    pub artist: String,
+    pub duration_ms: u64,
+    pub artwork_url: Option<String>,
+}
+
+/// Search SoundCloud for tracks matching `query` and return a list of track info.
+pub async fn search_tracks(query: &str) -> Result<Vec<ScTrack>, Box<dyn std::error::Error + Send + Sync>> {
     let client = SoundCloudClient::default().await?;
     let params = CollectionParams::default();
     let tracks = client.search_tracks(query.to_string(), params).await?;
-    Ok(tracks.into_iter().map(|t| t.track.title.clone()).collect())
+    Ok(tracks.into_iter().map(|t| ScTrack {
+        id: t.track.id,
+        title: t.track.title,
+        artist: t.user.username,
+        duration_ms: t.track.duration as u64,
+        artwork_url: t.track.artwork_url,
+    }).collect())
 }
 
 /// Given a track id, return a playable stream URL by resolving the first suitable
@@ -111,11 +127,11 @@ mod tests {
 
     #[tokio::test]
     async fn search_lofi() {
-        let titles = search_tracks("lofi").await.unwrap();
-        for title in &titles {
-            println!("{title}");
+        let tracks = search_tracks("lofi").await.unwrap();
+        for t in &tracks {
+            println!("{} | {} | {}", t.id, t.artist, t.title);
         }
-        assert!(!titles.is_empty());
+        assert!(!tracks.is_empty());
     }
 
     #[tokio::test]
