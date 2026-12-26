@@ -69,6 +69,9 @@ impl SearchPage {
             }
         }
         rows.extend(has(Cat::Playlists).then_some(Row::Shelf(Cat::Playlists)));
+        if !self.soundcloud.is_empty() {
+            rows.push(Row::SoundCloud);
+        }
         rows
     }
 
@@ -106,6 +109,18 @@ impl SearchPage {
             .child(cards::heading(t("common.songs"), None, Some(&more), cx))
             // The rows' covers line up with the heading: a row pads its own by 8 px.
             .child(div().mx(px(-8.)).flex().gap_4().children(columns.collect::<Vec<_>>()))
+    }
+
+    /// SoundCloud's results for the same query: one column of song rows under their heading.
+    pub(super) fn board_soundcloud(&self, cx: &mut Context<Self>) -> Div {
+        let rows = self.soundcloud.iter().take(ROWS).enumerate();
+        div()
+        .child(cards::heading("SoundCloud".into(), None, None, cx))
+        .child(
+            div()
+            .mx(px(-8.))
+            .children(rows.map(|(i, s)| self.song("soundcloud", i, s, false, cx))),
+        )
     }
 
     /// One big video with small ones beside it, or a plain row of them when there are too few.
