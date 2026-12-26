@@ -1,5 +1,9 @@
 //! SoundCloud tracks inside core: ids look like "SOUNDCLOUD:<track number>".
 
+use crate::orchestrator::PlaybackData;
+use innertube::SongItem;
+use std::collections::HashMap;
+
 pub const SC_PREFIX: &str = "SOUNDCLOUD:";
 
 pub fn is_soundcloud(video_id: &str) -> bool {
@@ -9,9 +13,6 @@ pub fn is_soundcloud(video_id: &str) -> bool {
 pub fn track_id(video_id: &str) -> Option<u64> {
     video_id.strip_prefix(SC_PREFIX)?.parse().ok()
 }
-
-use crate::orchestrator::PlaybackData;
-use std::collections::HashMap;
 
 /// Build what the player needs to play a SoundCloud track.
 pub async fn playback_data(video_id: &str) -> Result<PlaybackData, String> {
@@ -40,6 +41,28 @@ pub async fn playback_data(video_id: &str) -> Result<PlaybackData, String> {
     })
 }
 
+/// Turn a SoundCloud search result into the item every list, queue and player in the app uses.
+pub fn to_song(t: &soundcloud::ScTrack) -> SongItem {
+    let secs = t.duration_ms / 1000;
+    SongItem {
+        video_id: format!("{SC_PREFIX}{}", t.id),
+        title: t.title.clone(),
+        artists: t.artist.clone(),
+        album: None,
+        album_id: None,
+        duration: (secs > 0).then(|| format!("{}:{:02}", secs / 60, secs % 60)),
+        // SoundCloud's "-large" artwork is only 100x100; ask for the 500x500 version.
+        thumbnail: t.artwork_url.as_ref().map(|u| u.replace("-large", "-t500x500")),
+        ..Default::default()
+    }
+}
+
+/// Search SoundCloud and return ready-to-display songs.
+pub async fn search(query: &str) -> Result<Vec<SongItem>, String> {
+    let tracks = soundcloud::search_tracks(query).await.map_err(|e| e.to_string())?;
+    Ok(tracks.iter().map(to_song).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -58,5 +81,15 @@ mod tests {
         println!("{}", data.stream_url);
         assert!(data.stream_url.starts_with("https://"));
         assert_eq!(data.stream_client, "soundcloud");
+    }
+
+    #[tokio::test]
+    async fn search_gives_playable_songs() {
+        let songs = search("lofi").await.unwrap();
+        assert!(!songs.is_empty());
+        for s in songs.iter().take(3) {
+            println!("{} | {} | {} | {:?} | {:?}", s.video_id, s.artists, s.title, s.duration, s.thumbnail);
+            assert!(is_soundcloud(&s.video_id));
+        }
     }
 }
