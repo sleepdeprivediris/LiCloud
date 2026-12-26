@@ -47,7 +47,7 @@ pub mod romanize;
 pub mod rt;
 pub mod saved;
 pub mod shortcuts;
-pub mod soundcloud;
+pub mod sc;
 pub mod spotify;
 pub mod state;
 pub mod stats;
