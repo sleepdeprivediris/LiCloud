@@ -1,6 +1,44 @@
 /// SoundCloud API client wrapper for LiCloud.
 
 use rsoundcloud::{CollectionParams, SearchApi, SoundCloudClient};
+use rsoundcloud::models::track::Transcoding;
+
+/// Rank a transcoding by how likely it is to return a usable stream URL when fetched.
+/// Returns `Some(rank)` for known-safe progressive formats (higher = better quality),
+/// or `None` for exotic/encrypted protocols that we should skip.
+fn safe_format_rank(t: &Transcoding) -> Option<u32> {
+    let mime = t.format.mime_type.to_lowercase();
+    let protocol = t.format.protocol.to_lowercase();
+
+    // Skip anything that isn't a basic progressive or simple HLS AAC stream.
+    // Known-safe formats:
+    //   - audio/mp4 with codecs="mp4a.*" (AAC in MP4) — returns a direct .m3u8 → audio URL
+    //   - audio/aac (raw AAC)
+    // Skip: DASH, CTR-encrypted HLS, CBC-encrypted HLS, opus/MP3 variants that need special handling
+    if protocol.contains("dash") {
+        return None;
+    }
+    if mime.contains("ctr-encrypted") || mime.contains("cbc-encrypted") {
+        return None;
+    }
+    // Accept AAC in MP4 (the most common safe format).
+    // Use the preset name (e.g. "aac_160k", "aac_96k") for ranking since the quality
+    // field is unreliable — it uses labels like "sq"/"lq" that don't distinguish bitrate.
+    if mime.contains("mp4") && mime.contains("mp4a") {
+        return Some(match t.preset.to_lowercase().as_str() {
+            p if p.contains("160k") => 3,
+            p if p.contains("128k") => 2,
+            p if p.contains("96k") => 1,
+            _ => 0,
+        });
+    }
+    if mime.contains("aac") {
+        return Some(0);
+    }
+
+    // Unknown format — don't risk it
+    None
+}
 
 /// Percent-encode a string for use in a query parameter value.
 fn encode_query(s: &str) -> String {
@@ -33,12 +71,13 @@ pub async fn get_stream_url(track_id: u64) -> Result<String, Box<dyn std::error:
         return Err("Track has no transcoding entries".into());
     }
 
-    // Prefer progressive (hls=false) over HLS, and pick the first one.
+    // Pick the highest-quality transcoding that we know returns a usable stream URL.
     let preferred = transcodings
         .iter()
-        .find(|t| !t.format.mime_type.contains("dash") && !t.format.mime_type.contains("hls"))
-        .or_else(|| transcodings.first())
-        .ok_or("No transcoding entries available")?;
+        .filter_map(|t| safe_format_rank(t).map(|rank| (t, rank)))
+        .max_by_key(|&(_, rank)| rank)
+        .map(|(t, _)| t)
+        .ok_or("No supported transcoding formats available")?;
 
     let transcoding_url = &preferred.url;
 
@@ -84,13 +123,15 @@ mod tests {
         let client = SoundCloudClient::default().await.unwrap();
         let params = CollectionParams::default();
         let tracks = client.search_tracks("lofi".to_string(), params).await.unwrap();
+        let mut resolved = 0usize;
         for track in tracks.iter().take(5) {
             let title = &track.track.title;
             let id = track.track.id;
             match get_stream_url(id).await {
-                Ok(url) => println!("{title}: {url}"),
+                Ok(url) => { println!("{title}: {url}"); resolved += 1; }
                 Err(e) => println!("{title}: ERROR — {e}"),
             }
         }
+        assert!(resolved > 0, "None of the first 5 lofi tracks returned a stream URL (resolved: {resolved})");
     }
 }
