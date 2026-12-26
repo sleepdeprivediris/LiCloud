@@ -8,6 +8,7 @@ members = [
     "crates/karaoke",
     "crates/core",
     "crates/login",
+    "crates/soundcloud",
 ]
 
 [workspace.package]
