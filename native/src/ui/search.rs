@@ -268,6 +268,8 @@ pub struct SearchPage {
     art: HashMap<String, browse::Art>,
     typeahead: Typeahead,
     _subs: Vec<gpui::Subscription>,
+    ///Soundcloud
+    soundcloud: Vec<SongItem>,
 }
 
 impl SearchPage {
@@ -340,6 +342,7 @@ impl SearchPage {
             art,
             typeahead: Typeahead::default(),
             _subs: subs,
+            soundcloud: Vec::new(),
         };
         me.layout();
         me
@@ -380,14 +383,15 @@ impl SearchPage {
         let st = self.state.clone();
         let want = query.clone();
         let job = async move {
-            let client =
-                st.clients.get(innertube::METADATA_CLIENT).ok_or("metadata client missing")?;
-            let (all, songs, videos) = tokio::join!(
-                st.it.search_all(client, &query, true),
-                ask(st.clone(), Cat::Songs, query.clone(), None),
-                ask(st.clone(), Cat::Videos, query.clone(), None),
-            );
-            Ok::<_, String>((all.map_err(|e| e.to_string())?, songs, videos))
+        let client =
+            st.clients.get(innertube::METADATA_CLIENT).ok_or("metadata client missing")?;
+        let (all, songs, videos, sc) = tokio::join!(
+            st.it.search_all(client, &query, true),
+            ask(st.clone(), Cat::Songs, query.clone(), None),
+            ask(st.clone(), Cat::Videos, query.clone(), None),
+            limusic_core::sc::search(&query),
+        );
+        Ok::<_, String>((all.map_err(|e| e.to_string())?, songs, videos, sc))
         };
         fetch(cx, job, move |this, got, cx| {
             if this.run != run {
@@ -395,7 +399,8 @@ impl SearchPage {
             }
             this.searching = false;
             match got {
-                Ok((found, songs, videos)) => {
+                Ok((found, songs, videos, sc)) => {
+                    this.soundcloud = sc.unwrap_or_default();
                     for (cat, page) in [(Cat::Songs, songs), (Cat::Videos, videos)] {
                         if let Ok(page) = page {
                             this.feeds[cat as usize].add(page);
