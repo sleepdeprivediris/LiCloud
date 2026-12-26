@@ -2,6 +2,21 @@
 
 use rsoundcloud::{CollectionParams, SearchApi, SoundCloudClient};
 use rsoundcloud::models::track::Transcoding;
+use tokio::sync::OnceCell;
+
+static CLIENT_ID: OnceCell<String> = OnceCell::const_new();
+
+/// Fetch and cache the SoundCloud client ID once per program run.
+async fn client_id() -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    CLIENT_ID
+        .get_or_try_init(|| async {
+            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(
+                SoundCloudClient::generate_client_id().await?,
+            )
+        })
+        .await
+        .map(|s| s.clone())
+}
 
 /// Rank a transcoding by how likely it is to return a usable stream URL when fetched.
 /// Returns `Some(rank)` for known-safe progressive formats (higher = better quality),
@@ -60,7 +75,8 @@ pub struct ScTrack {
 
 /// Search SoundCloud for tracks matching `query` and return a list of track info.
 pub async fn search_tracks(query: &str) -> Result<Vec<ScTrack>, Box<dyn std::error::Error + Send + Sync>> {
-    let client = SoundCloudClient::default().await?;
+    let id = client_id().await?;
+    let client = SoundCloudClient::new(Some(id), None).await?;
     let params = CollectionParams::default();
     let tracks = client.search_tracks(query.to_string(), params).await?;
     Ok(tracks.into_iter().map(|t| ScTrack {
@@ -75,7 +91,8 @@ pub async fn search_tracks(query: &str) -> Result<Vec<ScTrack>, Box<dyn std::err
 /// Given a track id, return a playable stream URL by resolving the first suitable
 /// transcoding from the track's `media.transcodings` list.
 pub async fn get_stream_url(track_id: u64) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    let client = SoundCloudClient::default().await?;
+    let id = client_id().await?;
+    let client = SoundCloudClient::new(Some(id.clone()), None).await?;
 
     // Fetch the full track to read media.transcodings and track_authorization
     let track: rsoundcloud::models::track::Track = serde_json::from_str(
@@ -98,10 +115,9 @@ pub async fn get_stream_url(track_id: u64) -> Result<String, Box<dyn std::error:
     let transcoding_url = &preferred.url;
 
     // Request the transcoding manifest directly with reqwest (the URL is already absolute).
-    let client_id = SoundCloudClient::generate_client_id().await?;
     let query_string = format!(
         "client_id={}&track_authorization={}",
-        encode_query(&client_id),
+        encode_query(&id),
         encode_query(&track.track.track_authorization)
     );
 
