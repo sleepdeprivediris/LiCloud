@@ -140,6 +140,17 @@ pub async fn get_stream_url(track_id: u64) -> Result<String, Box<dyn std::error:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rsoundcloud::MeApi;
+
+    #[tokio::test]
+    #[ignore] // needs SOUNDCLOUD_TOKEN in the environment (never in code!)
+    async fn me_with_token() {
+        let token = std::env::var("SOUNDCLOUD_TOKEN").expect("set SOUNDCLOUD_TOKEN first");
+        let id = client_id().await.unwrap().to_string();
+        let client = SoundCloudClient::new(Some(id), Some(token)).await.unwrap();
+        let me = client.get_me().await.unwrap();
+            println!("logged in as: {}", me.user.username);
+    }
 
     #[tokio::test]
     async fn search_lofi() {
