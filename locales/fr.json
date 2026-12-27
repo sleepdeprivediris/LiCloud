@@ -538,6 +538,8 @@
 			"crossfade_lt_paused": "Mis en pause lorsque vous êtes dans un salon « Écouter ensemble » : le chevauchement de deux pistes ne peut pas rester synchronisé avec les autres auditeurs.",
 			"shuffle_whole_queue": "Mélanger toute la file d'attente",
 			"shuffle_whole_queue_hint": "Le mode aléatoire mélange les morceaux ajoutés via « Ajouter à la file » avec ceux de la playlist. Désactivé : ils seront lus après la playlist, dans l'ordre d'ajout. « Lire ensuite » reste toujours prioritaire.",
+			"prefer_soundcloud": "Priorité SoundCloud",
+			"prefer_soundcloud_hint": "Lorsque qu'une chanson est disponible sur YouTube Music et Soundcloud, les recherches afficheront la version Soundcloud. Désactivez pour garder les résultats de Youtube Music.",
 			"ambient_light": "Éclairage ambiant",
 			"ambient_light_hint": "Le contour du lecteur s'illumine en reprenant les couleurs dominantes de la vidéo.",
 			"ambient_light_gpu_title": "Nécessite une carte graphique performante",

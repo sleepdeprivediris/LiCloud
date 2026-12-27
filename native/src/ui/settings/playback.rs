@@ -158,6 +158,7 @@ impl Settings {
         }
         rows.push(switch_row(self, "sticky_shuffle", false, cx, |_, _, _| {}));
         rows.push(switch_row(self, "shuffle_whole_queue", false, cx, |_, _, _| {}));
+        rows.push(switch_row(self, "prefer_soundcloud", false, cx, |_, _, _| {}));
         rows
     }
 
