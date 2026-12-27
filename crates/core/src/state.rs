@@ -1126,7 +1126,6 @@ impl AppState {
         }
     }
 
-
     /// Whether a song on both platforms plays from SoundCloud instead of YouTube (sc.rs merge).
     pub fn prefer_soundcloud(&self) -> bool {
         self.db.get_setting("prefer_soundcloud").as_deref() == Some("true")
