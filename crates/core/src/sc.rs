@@ -15,29 +15,27 @@ pub fn track_id(video_id: &str) -> Option<u64> {
 }
 
 /// Build what the player needs to play a SoundCloud track.
-pub async fn playback_data(video_id: &str) -> Result<PlaybackData, String> {
+pub async fn playback_data(video_id: &str, token: Option<String>) -> Result<PlaybackData, String> {
     let id = track_id(video_id).ok_or("not a SoundCloud id")?;
-    let stream_url = soundcloud::get_stream_url(id)
-    .await
-    .map_err(|e| e.to_string())?;
+    let stream_url = soundcloud::get_stream_url(id, token).await.map_err(|e| e.to_string())?;
 
     Ok(PlaybackData {
         video_id: video_id.to_owned(),
-       stream_url,
-       itag: 0,
-       headers: HashMap::new(),
-       // SoundCloud stream URLs expire; keep the cache well inside that.
-       expires_in_seconds: 30 * 60,
-       loudness_db: None,
-       playback_ping: None,
-       title: None,
-       artists: None,
-       duration: None,
-       is_video: None,
-       is_episode: None,
-       live: false,
-       thumbnail: None,
-       stream_client: "soundcloud".to_owned(),
+        stream_url,
+        itag: 0,
+        headers: HashMap::new(),
+        // SoundCloud stream URLs expire; keep the cache well inside that.
+        expires_in_seconds: 30 * 60,
+        loudness_db: None,
+        playback_ping: None,
+        title: None,
+        artists: None,
+        duration: None,
+        is_video: None,
+        is_episode: None,
+        live: false,
+        thumbnail: None,
+        stream_client: "soundcloud".to_owned(),
     })
 }
 
@@ -63,6 +61,22 @@ pub async fn search(query: &str) -> Result<Vec<SongItem>, String> {
     Ok(tracks.iter().map(to_song).collect())
 }
 
+/// The signed-in user's liked tracks from SoundCloud, as ready-to-display songs.
+pub async fn liked_songs(token: &str) -> Result<Vec<SongItem>, String> {
+    let tracks = soundcloud::liked_tracks(token).await.map_err(|e| e.to_string())?;
+    Ok(tracks.iter().map(to_song).collect())
+}
+
+/// Like a SoundCloud track (optimistic UI handles the rest).
+pub async fn like(track_id: u64, token: &str) -> Result<(), String> {
+    soundcloud::like_track(track_id, token).await.map_err(|e| e.to_string())
+}
+
+/// Unlike a SoundCloud track.
+pub async fn unlike(track_id: u64, token: &str) -> Result<(), String> {
+    soundcloud::unlike_track(track_id, token).await.map_err(|e| e.to_string())
+}
+
 /// A title reduced to what both platforms agree on: lowercase, without
 /// bracketed extras like "(Official Video)" or "[FREE DL]".
 pub fn clean_title(title: &str) -> String {
@@ -81,9 +95,7 @@ pub fn clean_title(title: &str) -> String {
 
 /// "4:28" -> 268 seconds. Also handles "1:02:03". None if it isn't a duration.
 pub fn duration_secs(d: &str) -> Option<u64> {
-    d.split(':').try_fold(0u64, |total, part| {
-        Some(total * 60 + part.trim().parse::<u64>().ok()?)
-    })
+    d.split(':').try_fold(0u64, |total, part| Some(total * 60 + part.trim().parse::<u64>().ok()?))
 }
 
 /// Whether a YouTube song and a SoundCloud song are the same recording.
@@ -141,10 +153,16 @@ mod tests {
     #[test]
     fn merges_without_duplicates() {
         let s = |id: &str, title: &str, d: &str| SongItem {
-            video_id: id.into(), title: title.into(), duration: Some(d.into()), ..Default::default()
+            video_id: id.into(),
+            title: title.into(),
+            duration: Some(d.into()),
+            ..Default::default()
         };
         let yt = vec![s("ytA", "Song A", "3:00"), s("ytB", "Song B", "4:00")];
-        let sc = vec![s("SOUNDCLOUD:1", "Artist - Song A", "3:01"), s("SOUNDCLOUD:2", "Only On SC", "2:00")];
+        let sc = vec![
+            s("SOUNDCLOUD:1", "Artist - Song A", "3:01"),
+            s("SOUNDCLOUD:2", "Only On SC", "2:00"),
+        ];
 
         let ids = |v: Vec<SongItem>| v.into_iter().map(|x| x.video_id).collect::<Vec<_>>();
         assert_eq!(ids(merge(&yt, &sc, false)), ["ytA", "ytB", "SOUNDCLOUD:2"]);
@@ -153,9 +171,21 @@ mod tests {
 
     #[test]
     fn matches_same_song() {
-        let yt = SongItem { title: "WANNACRY".into(), duration: Some("4:28".into()), ..Default::default() };
-        let sc = SongItem { title: "NINAJIRACHI, PORTER ROBINSON - WANNACRY [FREE DL]".into(), duration: Some("4:29".into()), ..Default::default() };
-        let remix = SongItem { title: "WANNACRY (Remix)".into(), duration: Some("3:10".into()), ..Default::default() };
+        let yt = SongItem {
+            title: "WANNACRY".into(),
+            duration: Some("4:28".into()),
+            ..Default::default()
+        };
+        let sc = SongItem {
+            title: "NINAJIRACHI, PORTER ROBINSON - WANNACRY [FREE DL]".into(),
+            duration: Some("4:29".into()),
+            ..Default::default()
+        };
+        let remix = SongItem {
+            title: "WANNACRY (Remix)".into(),
+            duration: Some("3:10".into()),
+            ..Default::default()
+        };
         assert!(same_song(&yt, &sc));
         assert!(!same_song(&yt, &remix));
     }
@@ -183,7 +213,7 @@ mod tests {
 
     #[tokio::test]
     async fn resolves_a_real_track() {
-        let data = playback_data("SOUNDCLOUD:2444399448").await.unwrap();
+        let data = playback_data("SOUNDCLOUD:2444399448", None).await.unwrap();
         println!("{}", data.stream_url);
         assert!(data.stream_url.starts_with("https://"));
         assert_eq!(data.stream_client, "soundcloud");
@@ -194,7 +224,10 @@ mod tests {
         let songs = search("lofi").await.unwrap();
         assert!(!songs.is_empty());
         for s in songs.iter().take(3) {
-            println!("{} | {} | {} | {:?} | {:?}", s.video_id, s.artists, s.title, s.duration, s.thumbnail);
+            println!(
+                "{} | {} | {} | {:?} | {:?}",
+                s.video_id, s.artists, s.title, s.duration, s.thumbnail
+            );
             assert!(is_soundcloud(&s.video_id));
         }
     }

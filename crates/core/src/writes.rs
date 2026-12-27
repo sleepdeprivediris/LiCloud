@@ -96,8 +96,22 @@ pub async fn set_song_saved(state: &Arc<AppState>, token: &str) -> Result<(), St
 /// Like, dislike, or clear a track's rating. One call for all three: YouTube's states are
 /// mutually exclusive, so a dislike un-likes in the same call and the UI never has to send two.
 pub async fn rate(state: &Arc<AppState>, video_id: &str, rating: Rating) -> Result<(), String> {
-    let client = require_login(state)?;
-    rate_with(state, client, video_id, rating).await.map_err(|e| e.to_string())
+    // Handle SoundCloud tracks before touching YouTube.
+    if crate::sc::is_soundcloud(video_id) {
+        let track_id = crate::sc::track_id(video_id).unwrap();
+        let token = state
+            .db
+            .get_setting("soundcloud_token")
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Sign in to SoundCloud first to use this.".to_owned())?;
+        match rating {
+            Rating::Like => crate::sc::like(track_id, &token).await,
+            Rating::Dislike | Rating::Indifferent => crate::sc::unlike(track_id, &token).await,
+        }
+    } else {
+        let client = require_login(state)?;
+        rate_with(state, client, video_id, rating).await.map_err(|e| e.to_string())
+    }
 }
 
 async fn rate_with(
@@ -135,9 +149,36 @@ pub async fn unlike_many(
     state: &Arc<AppState>,
     mut video_ids: Vec<String>,
 ) -> (Vec<String>, Option<String>) {
+    // Separate SoundCloud tracks from YouTube ones — SC uses its own endpoint.
+    let (yt_ids, sc_ids): (Vec<_>, Vec<_>) =
+        video_ids.drain(..).partition(|id| !crate::sc::is_soundcloud(id));
+
+    // Handle SoundCloud tracks first (no pacing needed; they're fast calls).
+    if !sc_ids.is_empty() {
+        let token = match state.db.get_setting("soundcloud_token").filter(|s| !s.is_empty()) {
+            Some(t) => t,
+            None => return (vec![], Some("Sign in to SoundCloud first to use this.".to_owned())),
+        };
+        for sc_id in &sc_ids {
+            let track_id = match crate::sc::track_id(sc_id) {
+                Some(id) => id,
+                None => continue,
+            };
+            if let Err(e) = crate::sc::unlike(track_id, &token).await {
+                return (vec![sc_id.clone()], Some(e.to_string()));
+            }
+            state.db.remove_playlist_track(LIKED_MUSIC_ID, sc_id);
+        }
+    }
+
+    // Handle YouTube tracks with pacing.
+    if yt_ids.is_empty() {
+        return (Vec::new(), None);
+    }
+
     let client = match require_login(state) {
         Ok(client) => client,
-        Err(e) => return (video_ids, Some(e)),
+        Err(e) => return (yt_ids, Some(e)),
     };
     // The songs wait minutes for their turn, and a switch meanwhile would unlike them on the other
     // account.
@@ -147,8 +188,8 @@ pub async fn unlike_many(
     };
     let account = who();
     // The caller keeps to the cap; anything past it stays liked rather than going out.
-    let mut left = video_ids.split_off(video_ids.len().min(UNLIKE_MAX));
-    for (i, id) in video_ids.iter().enumerate() {
+    let mut left = yt_ids.clone();
+    for (i, id) in yt_ids.iter().enumerate() {
         let sent = match crate::import::paced_write(state).await {
             Ok(()) if who() != account => Err(SWITCHED.to_owned()),
             Ok(()) => rate_with(state, client, id, Rating::Indifferent)
@@ -157,7 +198,7 @@ pub async fn unlike_many(
             Err(e) => Err(e),
         };
         if let Err(e) = sent {
-            left.splice(0..0, video_ids[i..].iter().cloned());
+            left.splice(0..0, yt_ids[i..].iter().cloned());
             return (left, Some(e));
         }
     }

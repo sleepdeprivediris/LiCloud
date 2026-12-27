@@ -1745,9 +1745,10 @@ impl AppState {
         }
         // A SoundCloud track resolves through crates/soundcloud, not InnerTube (sc.rs).
         if crate::sc::is_soundcloud(video_id) {
-            return crate::sc::playback_data(video_id)
-            .await
-            .map_err(ResolveError::SoundCloudFailed);
+            let token = self.db.get_setting("soundcloud_token").filter(|s| !s.is_empty());
+            return crate::sc::playback_data(video_id, token)
+                .await
+                .map_err(ResolveError::SoundCloudFailed);
         }
 
         // Callers asking for the same id at once take turns, and every turn after the first finds

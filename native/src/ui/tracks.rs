@@ -355,33 +355,42 @@ pub(super) fn square(url: &str) -> String {
     }
 }
 
-/// The menu's quick actions: like and dislike (lit when given), save to playlist (the picker, for
-/// every playlist at once) and share. Like and dislike rate the song the menu is for.
+/// The menu's quick actions: like and dislike (lit when given) for YouTube tracks, save to
+/// playlist (the picker, for every playlist at once) and share. Like and dislike rate the song
+/// the menu is for; SoundCloud tracks skip them (heart in the player bar handles likes there).
 fn strip(song: &SongItem, songs: Vec<SongItem>, cx: &App) -> PopupMenuItem {
     let rating = super::rating::rating_of(song, cx);
     let (liked, disliked) = (rating == Rating::Like, rating == Rating::Dislike);
-    let (s, s2) = (song.clone(), song.clone());
     let share = super::share::ShareItem::from(song);
-    PopupMenuItem::Strip(vec![
-        StripButton::new(
-            Hi(if liked { "ThumbsUpIconFill" } else { "ThumbsUpIcon" }),
-            t(if liked { "player.remove_from_liked" } else { "common.like" }),
-            liked,
-            move |_, _, cx| super::rating::toggle_like(&s, cx),
-        ),
-        StripButton::new(
-            Hi(if disliked { "ThumbsDownIconFill" } else { "ThumbsDownIcon" }),
-            t(if disliked { "player.remove_dislike" } else { "common.dislike" }),
-            disliked,
-            move |_, _, cx| super::rating::toggle_dislike(&s2, cx),
-        ),
+    let is_sc = limusic_core::sc::is_soundcloud(&song.video_id);
+    let mut buttons: Vec<StripButton> = if is_sc {
+        vec![]
+    } else {
+        let (s, s2) = (song.clone(), song.clone());
+        vec![
+            StripButton::new(
+                Hi(if liked { "ThumbsUpIconFill" } else { "ThumbsUpIcon" }),
+                t(if liked { "player.remove_from_liked" } else { "common.like" }),
+                liked,
+                move |_, _, cx| super::rating::toggle_like(&s, cx),
+            ),
+            StripButton::new(
+                Hi(if disliked { "ThumbsDownIconFill" } else { "ThumbsDownIcon" }),
+                t(if disliked { "player.remove_dislike" } else { "common.dislike" }),
+                disliked,
+                move |_, _, cx| super::rating::toggle_dislike(&s2, cx),
+            ),
+        ]
+    };
+    buttons.extend([
         StripButton::new(Hi("PlayListAddIcon"), t("player.save_to_playlist"), false, {
             move |_, window, cx| super::picker::open_many(songs.clone(), false, window, cx)
         }),
         StripButton::new(Hi("Share08Icon"), t("player.share"), false, move |_, window, cx| {
             super::share::open(&share, window, cx)
         }),
-    ])
+    ]);
+    PopupMenuItem::Strip(buttons)
 }
 
 /// "Add to <the playlist last used>" in one click, then every playlist `songs` can go in as a
@@ -677,8 +686,10 @@ pub(super) fn row_face_with(
         dots.into_any_element()
     };
     let local = limusic_core::local::is_local_song(&song.video_id);
-    // Rated from the row itself while the pointer is on it (D137).
-    let rates = table && !local && opts.select.is_none();
+    let soundcloud = limusic_core::sc::is_soundcloud(&song.video_id);
+    // Rated from the row itself while the pointer is on it (D137). SoundCloud tracks have no
+    // thumbs — the heart in the player bar handles likes there.
+    let rates = table && !local && !soundcloud && opts.select.is_none();
     let thumbs = match (live, base) {
         _ if !rates => None,
         (true, _) => Some(thumb_spots(id, song)),

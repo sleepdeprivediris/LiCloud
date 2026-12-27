@@ -908,9 +908,10 @@ impl Render for MiniPlayer {
             .and_then(|n| q.items.get(q.current).filter(|r| r.video_id == n.video_id).cloned());
         let episode = super::episode::playing(pb) || row.as_ref().is_some_and(|r| r.is_episode);
         let song = row.or_else(|| now.clone());
-        // A file on this machine has no YouTube identity to rate.
-        let likeable =
-            song.as_ref().is_some_and(|s| !limusic_core::local::is_local_song(&s.video_id));
+        // A file on this machine or a SoundCloud track has no YouTube-like rating identity.
+        let likeable = song
+            .as_ref()
+            .is_some_and(|s| !limusic_core::local::is_local_song(&s.video_id) && !limusic_core::sc::is_soundcloud(&s.video_id));
         let rated = song.as_ref().map_or(Rating::Indifferent, |s| rating::rating_of(s, cx));
         let (playing, live, volume) = (pb.playing, pb.live, pb.volume);
         let can_seek = pb.duration > 0. && !live;
