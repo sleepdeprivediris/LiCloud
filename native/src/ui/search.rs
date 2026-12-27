@@ -199,7 +199,6 @@ enum Row {
     Videos,
     Shelf(Cat),
     Pair,
-    SoundCloud,
     Song(usize),
     Grid(usize),
     /// The end of what a category has here: drawing it asks for the next page.
@@ -579,6 +578,8 @@ impl SearchPage {
             ..super::home::song_card(s)
         };
         self.videos = videos.into_iter().map(video).collect();
+        // One list from both platforms; YouTube wins when a song is on both (setting comes later).
+        let songs = limusic_core::sc::merge(&songs, &self.soundcloud, false);
         (self.song_rows, self.ai_hidden) = (songs, (a, b));
     }
 
@@ -948,10 +949,6 @@ impl SearchPage {
                     .child(half(self.board_shelf(Cat::Albums, w, window, cx)))
                     .child(half(self.board_shelf(Cat::Artists, w, window, cx)));
                 rise(2, pad(row), window, cx)
-            }
-            Row::SoundCloud => {
-                let el = pad(div().pb_10().child(self.board_soundcloud(cx)));
-                rise(3, el, window, cx)
             }
             Row::Song(i) => {
                 let Some(song) = self.song_rows.get(i) else { return div().into_any_element() };
