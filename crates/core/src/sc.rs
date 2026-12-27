@@ -79,9 +79,23 @@ pub fn clean_title(title: &str) -> String {
     out.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// "4:28" -> 268 seconds. Also handles "1:02:03". None if it isn't a duration.
+pub fn duration_secs(d: &str) -> Option<u64> {
+    d.split(':').try_fold(0u64, |total, part| {
+        Some(total * 60 + part.trim().parse::<u64>().ok()?)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_durations() {
+        assert_eq!(duration_secs("4:28"), Some(268));
+        assert_eq!(duration_secs("1:02:03"), Some(3723));
+        assert_eq!(duration_secs("nope"), None);
+    }
 
     #[test]
     fn cleans_titles() {
