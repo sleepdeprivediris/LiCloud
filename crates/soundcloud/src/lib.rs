@@ -1,8 +1,10 @@
 /// SoundCloud API client wrapper for LiCloud.
 
-use rsoundcloud::{CollectionParams, SearchApi, SoundCloudClient};
+use rsoundcloud::{CollectionParams, MeApi, SearchApi, SoundCloudClient};
 use rsoundcloud::models::track::Transcoding;
 use tokio::sync::OnceCell;
+use rsoundcloud::models::track::Track;
+use serde::Deserialize;
 
 static CLIENT_ID: OnceCell<String> = OnceCell::const_new();
 
@@ -63,7 +65,7 @@ fn encode_query(s: &str) -> String {
         .replace('=', "%3D")
 }
 
-/// A SoundCloud track returned by search.
+/// SoundCloud track returned by search.
 #[derive(Debug, Clone)]
 pub struct ScTrack {
     pub id: u64,
@@ -73,19 +75,124 @@ pub struct ScTrack {
     pub artwork_url: Option<String>,
 }
 
+/// Lightweight deserialization of a track object from the API v2 likes endpoint.
+#[derive(Deserialize)]
+struct V2Track {
+    id: u64,
+    title: String,
+    #[serde(deserialize_with = "deserialize_duration")]
+    duration: i64,
+    artwork_url: Option<String>,
+    user: V2User,
+}
+
+#[derive(Deserialize)]
+struct V2User {
+    username: String,
+}
+
+/// Deserialize duration from either a number or a null (some tracks omit it).
+fn deserialize_duration<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = serde_json::Value::deserialize(deserializer)?;
+    Ok(val.as_i64().unwrap_or(0))
+}
+
+/// One entry in the `collection` array of the likes endpoint.
+#[derive(Deserialize)]
+struct LikeEntry {
+    track: V2Track,
+}
+
+/// Top-level response from `/users/{id}/track_likes`.
+#[derive(Deserialize)]
+struct LikesResponse {
+    collection: Vec<LikeEntry>,
+    next_href: Option<String>,
+}
+
+/// A full SoundCloud track as LiCloud's own `ScTrack` (the uploader is the "artist").
+fn to_sc(t: Track) -> ScTrack {
+    ScTrack {
+        id: t.track.id,
+        title: t.track.title,
+        artist: t.user.username,
+        duration_ms: t.track.duration as u64,
+        artwork_url: t.track.artwork_url,
+    }
+}
+
 /// Search SoundCloud for tracks matching `query` and return a list of track info.
 pub async fn search_tracks(query: &str) -> Result<Vec<ScTrack>, Box<dyn std::error::Error + Send + Sync>> {
     let id = client_id().await?;
     let client = SoundCloudClient::new(Some(id), None).await?;
     let params = CollectionParams::default();
     let tracks = client.search_tracks(query.to_string(), params).await?;
-    Ok(tracks.into_iter().map(|t| ScTrack {
-        id: t.track.id,
-        title: t.track.title,
-        artist: t.user.username,
-        duration_ms: t.track.duration as u64,
-        artwork_url: t.track.artwork_url,
-    }).collect())
+        Ok(tracks.into_iter().map(to_sc).collect())
+}
+
+/// The signed-in user's liked tracks. Needs their OAuth token.
+/// Uses the API v2 likes endpoint directly (no get_user_likes / get_tracks).
+pub async fn liked_tracks(token: &str) -> Result<Vec<ScTrack>, Box<dyn std::error::Error + Send + Sync>> {
+    let client_id = client_id().await?;
+
+    // 1. Resolve user_id via authenticated GET https://api.soundcloud.com/me
+    let client = SoundCloudClient::new(Some(client_id.clone()), Some(token.to_string())).await?;
+    let me = client.get_me().await?;
+    let user_id = me.user.id;
+
+    // 2. Paginate through /users/{user_id}/track_likes (API v2)
+    let base_url = format!(
+        "https://api-v2.soundcloud.com/users/{}/track_likes?limit=200&linked_partitioning=1",
+        user_id
+    );
+
+    let mut result: Vec<ScTrack> = Vec::new();
+    let mut next_href: Option<String> = Some(base_url);
+    let mut pages = 0u32;
+    const MAX_PAGES: u32 = 10;
+
+    while let Some(url) = next_href.take() {
+        pages += 1;
+        if pages > MAX_PAGES {
+            eprintln!("liked_tracks: stopped after {} pages", MAX_PAGES);
+            break;
+        }
+
+        // Build full URL — next_href may already include client_id, but ensure it's present
+        let url = if url.contains("client_id=") {
+            url
+        } else {
+            format!("{}&client_id={}", url, client_id)
+        };
+
+        let resp = reqwest::Client::new()
+            .get(&url)
+            .header("Authorization", format!("OAuth {}", token))
+            .send()
+            .await?;
+        let body = resp.text().await?;
+
+        let likes: LikesResponse = serde_json::from_str(&body)
+            .map_err(|e| format!("failed to parse likes page {}: {}", pages, e))?;
+
+        for entry in likes.collection {
+            let t = &entry.track;
+            result.push(ScTrack {
+                id: t.id,
+                title: t.title.clone(),
+                artist: t.user.username.clone(),
+                duration_ms: (t.duration.max(0) as u64) * 1_000,
+                artwork_url: t.artwork_url.clone(),
+            });
+        }
+
+        next_href = likes.next_href;
+    }
+
+    Ok(result)
 }
 
 /// Given a track id, return a playable stream URL by resolving the first suitable
@@ -141,6 +248,18 @@ pub async fn get_stream_url(track_id: u64) -> Result<String, Box<dyn std::error:
 mod tests {
     use super::*;
     use rsoundcloud::MeApi;
+
+    #[tokio::test]
+    #[ignore] // needs SOUNDCLOUD_TOKEN in the environment
+    async fn my_likes() {
+        let token = std::env::var("SOUNDCLOUD_TOKEN").expect("set SOUNDCLOUD_TOKEN first");
+        let likes = liked_tracks(&token).await.unwrap();
+        println!("{} liked tracks", likes.len());
+        for t in likes.iter().take(5) {
+            println!("{} | {} | {}", t.id, t.artist, t.title);
+        }
+        assert!(!likes.is_empty());
+    }
 
     #[tokio::test]
     #[ignore] // needs SOUNDCLOUD_TOKEN in the environment (never in code!)
