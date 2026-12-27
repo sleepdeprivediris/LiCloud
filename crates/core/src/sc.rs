@@ -63,9 +63,31 @@ pub async fn search(query: &str) -> Result<Vec<SongItem>, String> {
     Ok(tracks.iter().map(to_song).collect())
 }
 
+/// A title reduced to what both platforms agree on: lowercase, without
+/// bracketed extras like "(Official Video)" or "[FREE DL]".
+pub fn clean_title(title: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    for c in title.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = (depth - 1).max(0),
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cleans_titles() {
+        assert_eq!(clean_title("WANNACRY (Xaev Remix) [FREE DL]"), "wannacry");
+        assert_eq!(clean_title("Bureau  Vianney [ft. K-Pri$un]"), "bureau vianney");
+    }
 
     #[test]
     fn recognizes_ids() {
