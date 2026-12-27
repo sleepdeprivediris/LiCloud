@@ -86,9 +86,33 @@ pub fn duration_secs(d: &str) -> Option<u64> {
     })
 }
 
+/// Whether a YouTube song and a SoundCloud song are the same recording.
+pub fn same_song(yt: &SongItem, sc: &SongItem) -> bool {
+    let (a, b) = (clean_title(&yt.title), clean_title(&sc.title));
+    if a.is_empty() {
+        return false;
+    }
+    let title_ok = b == a || b.ends_with(&format!(" - {a}"));
+    let secs = |s: &SongItem| s.duration.as_deref().and_then(duration_secs);
+    let length_ok = match (secs(yt), secs(sc)) {
+        (Some(x), Some(y)) => x.abs_diff(y) <= 3,
+        _ => false,
+    };
+    title_ok && length_ok
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matches_same_song() {
+        let yt = SongItem { title: "WANNACRY".into(), duration: Some("4:28".into()), ..Default::default() };
+        let sc = SongItem { title: "NINAJIRACHI, PORTER ROBINSON - WANNACRY [FREE DL]".into(), duration: Some("4:29".into()), ..Default::default() };
+        let remix = SongItem { title: "WANNACRY (Remix)".into(), duration: Some("3:10".into()), ..Default::default() };
+        assert!(same_song(&yt, &sc));
+        assert!(!same_song(&yt, &remix));
+    }
 
     #[test]
     fn parses_durations() {
