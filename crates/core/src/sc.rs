@@ -112,7 +112,12 @@ pub fn merge(yt: &[SongItem], sc: &[SongItem], prefer_sc: bool) -> Vec<SongItem>
         match twin {
             Some((i, s)) => {
                 used[i] = true;
-                main.push(if prefer_sc { s.clone() } else { y.clone() });
+                main.push(if prefer_sc {
+                    // SoundCloud has no explicit flag or album; its YouTube twin knows both.
+                    SongItem { explicit: y.explicit, album: y.album.clone(), ..s.clone() }
+                } else {
+                    y.clone()
+                });
             }
             None => main.push(y.clone()),
         }
