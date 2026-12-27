@@ -101,9 +101,41 @@ pub fn same_song(yt: &SongItem, sc: &SongItem) -> bool {
     title_ok && length_ok
 }
 
+/// One list from both platforms: each song once (from the preferred platform when it is on both),
+/// in YouTube's order, followed by the songs only SoundCloud has.
+pub fn merge(yt: &[SongItem], sc: &[SongItem], prefer_sc: bool) -> Vec<SongItem> {
+    let mut used = vec![false; sc.len()];
+    let mut out = Vec::with_capacity(yt.len() + sc.len());
+    for y in yt {
+        let twin = sc.iter().enumerate().find(|(i, s)| !used[*i] && same_song(y, s));
+        match twin {
+            Some((i, s)) => {
+                used[i] = true;
+                out.push(if prefer_sc { s.clone() } else { y.clone() });
+            }
+            None => out.push(y.clone()),
+        }
+    }
+    out.extend(sc.iter().zip(&used).filter(|(_, u)| !**u).map(|(s, _)| s.clone()));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn merges_without_duplicates() {
+        let s = |id: &str, title: &str, d: &str| SongItem {
+            video_id: id.into(), title: title.into(), duration: Some(d.into()), ..Default::default()
+        };
+        let yt = vec![s("ytA", "Song A", "3:00"), s("ytB", "Song B", "4:00")];
+        let sc = vec![s("SOUNDCLOUD:1", "Artist - Song A", "3:01"), s("SOUNDCLOUD:2", "Only On SC", "2:00")];
+
+        let ids = |v: Vec<SongItem>| v.into_iter().map(|x| x.video_id).collect::<Vec<_>>();
+        assert_eq!(ids(merge(&yt, &sc, false)), ["ytA", "ytB", "SOUNDCLOUD:2"]);
+        assert_eq!(ids(merge(&yt, &sc, true)), ["SOUNDCLOUD:1", "ytB", "SOUNDCLOUD:2"]);
+    }
 
     #[test]
     fn matches_same_song() {
