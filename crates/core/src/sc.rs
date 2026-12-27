@@ -102,21 +102,30 @@ pub fn same_song(yt: &SongItem, sc: &SongItem) -> bool {
 }
 
 /// One list from both platforms: each song once (from the preferred platform when it is on both),
-/// in YouTube's order, followed by the songs only SoundCloud has.
+/// in YouTube's order, with the songs only SoundCloud has woven in one after every two others —
+/// so an endless list that keeps loading YouTube pages never pushes them out of sight.
 pub fn merge(yt: &[SongItem], sc: &[SongItem], prefer_sc: bool) -> Vec<SongItem> {
     let mut used = vec![false; sc.len()];
-    let mut out = Vec::with_capacity(yt.len() + sc.len());
+    let mut main = Vec::with_capacity(yt.len());
     for y in yt {
         let twin = sc.iter().enumerate().find(|(i, s)| !used[*i] && same_song(y, s));
         match twin {
             Some((i, s)) => {
                 used[i] = true;
-                out.push(if prefer_sc { s.clone() } else { y.clone() });
+                main.push(if prefer_sc { s.clone() } else { y.clone() });
             }
-            None => out.push(y.clone()),
+            None => main.push(y.clone()),
         }
     }
-    out.extend(sc.iter().zip(&used).filter(|(_, u)| !**u).map(|(s, _)| s.clone()));
+    let mut extra = sc.iter().zip(&used).filter(|(_, u)| !**u).map(|(s, _)| s.clone());
+    let mut out = Vec::with_capacity(main.len() + sc.len());
+    for (i, s) in main.into_iter().enumerate() {
+        out.push(s);
+        if i % 2 == 1 {
+            out.extend(extra.next());
+        }
+    }
+    out.extend(extra);
     out
 }
 
