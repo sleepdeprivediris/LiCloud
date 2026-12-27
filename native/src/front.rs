@@ -363,6 +363,7 @@ icons!(
     SidebarLeftIcon,
     SmileIcon,
     Sorting01Icon,
+    SoundCloudIcon,
     SparklesIcon,
     Speaker01Icon,
     SpotifyIcon,

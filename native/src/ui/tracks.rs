@@ -729,6 +729,7 @@ pub(super) fn row_face_with(
                 .when(song.explicit && !opts.queue, |d| d.child(explicit(id, live, muted)))
                 .when(opts.queue && song.suggested, |d| d.child(suggested_mark(id, cx)))
                 .when(super::ai::song_is(song, cx), |d| d.child(super::ai::badge(cx)))
+                .when(limusic_core::sc::is_soundcloud(&song.video_id), |d| d.child(soundcloud_mark()))
                 .map(|d| match table {
                     true => d.child(artist_links(id, song, live, fg)),
                     false => d.child(div().min_w_0().truncate().child(second)),
@@ -873,6 +874,14 @@ fn thumbs_face(id: &ElementId, song: &SongItem, row: Hsla, cx: &App) -> Div {
     );
     let ends = div().absolute().top_0().right_0().h_full().pl(px(FADE)).bg(fade);
     ends.flex().items_center().children(thumbs(id).map(thumb))
+}
+
+/// The SoundCloud mark before the artist, in SoundCloud's orange so it reads as the source.
+fn soundcloud_mark() -> AnyElement {
+    super::widgets::icon("SoundCloudIcon")
+    .size(px(14.))
+    .text_color(gpui::rgb(0xff5500))
+    .into_any_element()
 }
 
 /// The explicit mark before the artist, saying what it is on hover (the page's row; its copy and
