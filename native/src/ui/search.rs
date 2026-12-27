@@ -579,7 +579,7 @@ impl SearchPage {
         };
         self.videos = videos.into_iter().map(video).collect();
         // One list from both platforms; YouTube wins when a song is on both (setting comes later).
-        let songs = limusic_core::sc::merge(&songs, &self.soundcloud, false);
+        let songs = limusic_core::sc::merge(&songs, &self.soundcloud, self.state.prefer_soundcloud());
         (self.song_rows, self.ai_hidden) = (songs, (a, b));
     }
 
