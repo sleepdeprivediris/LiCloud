@@ -341,6 +341,13 @@ pub async fn resolve_url(url: &str) -> SCResult<ScTrack> {
     Ok(to_sc(client.resolve_track(url).await?))
 }
 
+/// The SoundCloud username a token belongs to. A stale or wrong token gives an error (401).
+pub async fn username(token: &str) -> SCResult<String> {
+    let id = client_id().await?;
+    let client = SoundCloudClient::new(Some(id), Some(token.to_string())).await?;
+    Ok(client.get_me().await?.user.username)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

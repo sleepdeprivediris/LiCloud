@@ -2561,6 +2561,7 @@
 		"font_not_a_font": "{name} is not a font Limusic can load (.ttf or .otf).",
 		"quality_updated": "Audio quality updated",
 		"proxy_saved": "Proxy saved — restart to apply",
+		"token_saved": "Token saved, logged in as {user}",
 		"caches_cleared": "Caches cleared",
 		"synced_partial": "Synced {synced} of {total}. {failed} failed, still saved here.",
 		"synced_none": "Nothing synced. {failed} failed, still saved here.",

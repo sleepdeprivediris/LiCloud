@@ -78,6 +78,11 @@ pub async fn resolve_url(url: &str) -> Result<SongItem, String> {
     .map_err(|e| e.to_string())
 }
 
+/// Who a SoundCloud token logs in as; checks the token when it's saved.
+pub async fn username(token: &str) -> Result<String, String> {
+    soundcloud::username(token).await.map_err(|e| e.to_string())
+}
+
 /// Build what the player needs to play a SoundCloud track.
 pub async fn playback_data(video_id: &str, token: Option<String>) -> Result<PlaybackData, String> {
     let id = track_id(video_id).ok_or("not a SoundCloud id")?;

@@ -513,7 +513,19 @@ impl Settings {
         let save = move |cx: &mut gpui::App| {
             let value = input.read(cx).value().trim().to_owned();
             st.db.set_setting("soundcloud_token", &value);
-            toast::success(cx, t("common.saved"));
+            if value.is_empty() {
+                return; // field cleared: no token to check
+            }
+            // Ask SoundCloud who this token is, in the background, then toast the answer.
+            let task = limusic_core::rt::spawn(async move { limusic_core::sc::username(&value).await });
+            cx.spawn(async move |cx| {
+                let who = task.await.unwrap_or_else(|e| Err(e.to_string()));
+                let _ = cx.update(|cx| match who {
+                    Ok(name) => toast::success(cx, tf("toasts.token_saved", &[("user", &name)])),
+                                  Err(e) => toast::error(cx, format!("SoundCloud token: {e}")),
+                });
+            })
+            .detach();
         };
         div()
         .flex()
