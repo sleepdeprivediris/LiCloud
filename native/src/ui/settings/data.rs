@@ -241,6 +241,12 @@ impl Settings {
                     .hint("settings.general.proxy_hint")
                     .below(self.proxy_form(cx))],
             ),
+            Section::new(
+                "SoundCloud",
+                vec![Row::new("settings.data.soundcloud_token")
+                .hint("settings.data.soundcloud_token_hint")
+                .below(self.soundcloud_form(cx))],
+            ),
             Section::new("settings.sections.storage", rows),
             self.backups(window, cx),
         ]
@@ -500,6 +506,21 @@ impl Settings {
             });
         })
         .detach();
+    }
+
+    fn soundcloud_form(&self, _: &mut Context<Self>) -> AnyElement {
+        let (st, input) = (self.state.clone(), self.soundcloud_token.clone());
+        let save = move |cx: &mut gpui::App| {
+            let value = input.read(cx).value().trim().to_owned();
+            st.db.set_setting("soundcloud_token", &value);
+            toast::success(cx, t("common.saved"));
+        };
+        div()
+        .flex()
+        .gap_2()
+        .child(div().flex_1().child(Input::new(&self.soundcloud_token).rounded(theme::radius_4xl())))
+        .child(rows::outline("soundcloud-save", t("common.save"), move |_, _, cx| save(cx)).h_9())
+        .into_any_element()
     }
 
     fn proxy_form(&self, _: &mut Context<Self>) -> AnyElement {

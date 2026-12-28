@@ -188,6 +188,8 @@ pub(super) struct Settings {
     sources: sources::Sources,
     /// Data and storage: the proxy field, the measured sizes, a clear in progress.
     proxy: Entity<InputState>,
+    /// The SoundCloud OAuth token field (a secret: shown as dots).
+    soundcloud_token: Entity<InputState>,
     usage: Option<data::Usage>,
     clearing: bool,
     /// Data and storage: the automatic backups' interval field and unit, the interval they were
@@ -226,6 +228,13 @@ impl Settings {
             cx.new(|cx| InputState::new(window, cx).placeholder(t("settings.search.placeholder")));
         let lang_query = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t("settings.general.language_search"))
+        });
+        let soundcloud_token = cx.new(|cx| {
+            let mut s = InputState::new(window, cx)
+            .masked(true)
+            .placeholder("SoundCloud OAuth token");
+            s.set_value(state.db.get_setting("soundcloud_token").unwrap_or_default(), window, cx);
+            s
         });
         let proxy = cx.new(|cx| {
             let mut s =
@@ -285,6 +294,7 @@ impl Settings {
             lyrics_look: None,
             sources: Default::default(),
             proxy,
+            soundcloud_token,
             usage: None,
             clearing: false,
             backup,
