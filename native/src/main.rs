@@ -244,7 +244,7 @@ fn init_logging(dir: &Path) {
 
     let filter = || {
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-            "info,limusic_native=debug,limusic_core=debug,innertube=debug,ort=warn,flacenc=warn"
+            "info,limusic_native=debug,limusic_core=debug,innertube=debug,ort=warn,flacenc=warn,rsoundcloud=warn"
                 .into()
         })
     };
