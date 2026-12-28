@@ -1,22 +1,36 @@
 use rsoundcloud::models::track::Track;
 use rsoundcloud::models::track::Transcoding;
 /// SoundCloud API client wrapper for LiCloud.
-use rsoundcloud::{CollectionParams, MeApi, SearchApi, SoundCloudClient};
+use rsoundcloud::{CollectionParams, MeApi, MiscApi, SearchApi, SoundCloudClient};
 use serde::Deserialize;
-use tokio::sync::OnceCell;
 
-static CLIENT_ID: OnceCell<String> = OnceCell::const_new();
+use tokio::sync::Mutex;
+
+type SCResult<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+static CLIENT_ID: Mutex<Option<String>> = Mutex::const_new(None);
 
 /// Fetch and cache the SoundCloud client ID once per program run.
-async fn client_id() -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
-    CLIENT_ID
-        .get_or_try_init(|| async {
-            Ok::<_, Box<dyn std::error::Error + Send + Sync>>(
-                SoundCloudClient::generate_client_id().await?,
-            )
-        })
-        .await
-        .map(|s| s.clone())
+async fn client_id() -> SCResult<String> {
+    let mut guard = CLIENT_ID.lock().await;
+
+    // Return cached value if present.
+    if let Some(id) = &*guard {
+        return Ok(id.clone());
+    }
+
+    // Fetch a new client ID from SoundCloud's frontend assets.
+    let id = SoundCloudClient::generate_client_id().await?;
+    *guard = Some(id.clone());
+    Ok(id)
+}
+
+/// Invalidate the cached client ID so the next call re-fetches it.
+/// Call this when an API response suggests the client ID is stale
+/// (e.g. 403 / 401 errors).
+pub async fn invalidate_client_id() {
+    let mut guard = CLIENT_ID.lock().await;
+    *guard = None;
 }
 
 /// Rank a transcoding by how likely it is to return a usable stream URL when fetched.
@@ -54,11 +68,6 @@ fn safe_format_rank(t: &Transcoding) -> Option<u32> {
 
     // Unknown format — don't risk it
     None
-}
-
-/// Percent-encode a string for use in a query parameter value.
-fn encode_query(s: &str) -> String {
-    s.replace(' ', "%20").replace('&', "%26").replace('+', "%2B").replace('=', "%3D")
 }
 
 /// SoundCloud track returned by search.
@@ -121,25 +130,46 @@ fn to_sc(t: Track) -> ScTrack {
 }
 
 /// Search SoundCloud for tracks matching `query` and return a list of track info.
-pub async fn search_tracks(
-    query: &str,
-) -> Result<Vec<ScTrack>, Box<dyn std::error::Error + Send + Sync>> {
+pub async fn search_tracks(query: &str) -> SCResult<Vec<ScTrack>> {
     let id = client_id().await?;
     let client = SoundCloudClient::new(Some(id), None).await?;
-    let params = CollectionParams::default();
-    let tracks = client.search_tracks(query.to_string(), params).await?;
-    Ok(tracks.into_iter().map(to_sc).collect())
+    let params = CollectionParams::new(Some(50), Some(0));
+
+    match client.search_tracks(query.to_string(), params).await {
+        Ok(tracks) => Ok(tracks.into_iter().map(to_sc).collect()),
+        Err(_e) => {
+            // Client ID may be stale — clear and retry once.
+            invalidate_client_id().await;
+            let id = client_id().await?;
+            let client = SoundCloudClient::new(Some(id), None).await?;
+            let params = CollectionParams::new(Some(50), Some(0));
+            let tracks = client.search_tracks(query.to_string(), params).await?;
+            Ok(tracks.into_iter().map(to_sc).collect())
+        }
+    }
 }
 
 /// The signed-in user's liked tracks. Needs their OAuth token.
 /// Uses the API v2 likes endpoint directly (no get_user_likes / get_tracks).
-pub async fn liked_tracks(
-    token: &str,
-) -> Result<Vec<ScTrack>, Box<dyn std::error::Error + Send + Sync>> {
-    let client_id = client_id().await?;
+pub async fn liked_tracks(token: &str) -> SCResult<Vec<ScTrack>> {
+    let result = do_liked(token).await;
+    match result {
+        Ok(v) => Ok(v),
+        Err(first_err) => {
+            invalidate_client_id().await;
+            do_liked(token).await.map_err(|second_err| {
+                format!("request failed twice (first: {}, second: {})", first_err, second_err)
+                    .into()
+            })
+        }
+    }
+}
+
+async fn do_liked(token: &str) -> SCResult<Vec<ScTrack>> {
+    let id = client_id().await?;
 
     // 1. Resolve user_id via authenticated GET https://api.soundcloud.com/me
-    let client = SoundCloudClient::new(Some(client_id.clone()), Some(token.to_string())).await?;
+    let client = SoundCloudClient::new(Some(id.clone()), Some(token.to_string())).await?;
     let me = client.get_me().await?;
     let user_id = me.user.id;
 
@@ -162,11 +192,8 @@ pub async fn liked_tracks(
         }
 
         // Build full URL — next_href may already include client_id, but ensure it's present
-        let url = if url.contains("client_id=") {
-            url
-        } else {
-            format!("{}&client_id={}", url, client_id)
-        };
+        let url =
+            if url.contains("client_id=") { url } else { format!("{}&client_id={}", url, id) };
 
         let resp = reqwest::Client::new()
             .get(&url)
@@ -198,10 +225,21 @@ pub async fn liked_tracks(
 /// Given a track id, return a playable stream URL by resolving the first suitable
 /// transcoding from the track's `media.transcodings` list.
 /// When `token` is provided, the client authenticates with OAuth (needed for some tracks).
-pub async fn get_stream_url(
-    track_id: u64,
-    token: Option<String>,
-) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+pub async fn get_stream_url(track_id: u64, token: Option<String>) -> SCResult<String> {
+    let result = do_stream(track_id, token.clone()).await;
+    match result {
+        Ok(v) => Ok(v),
+        Err(first_err) => {
+            invalidate_client_id().await;
+            do_stream(track_id, token).await.map_err(|second_err| {
+                format!("request failed twice (first: {}, second: {})", first_err, second_err)
+                    .into()
+            })
+        }
+    }
+}
+
+async fn do_stream(track_id: u64, token: Option<String>) -> SCResult<String> {
     let id = client_id().await?;
     let client = SoundCloudClient::new(Some(id.clone()), token).await?;
 
@@ -223,65 +261,98 @@ pub async fn get_stream_url(
         .map(|(t, _)| t)
         .ok_or("No supported transcoding formats available")?;
 
-    let transcoding_url = &preferred.url;
+    let url = &preferred.url;
 
     // Request the transcoding manifest directly with reqwest (the URL is already absolute).
-    let query_string = format!(
-        "client_id={}&track_authorization={}",
-        encode_query(&id),
-        encode_query(&track.track.track_authorization)
-    );
-
-    let url = if query_string.is_empty() {
-        transcoding_url.clone()
-    } else {
-        format!("{transcoding_url}?{query_string}")
-    };
-
-    let body = reqwest::get(&url).await?.text().await?;
+    let body = reqwest::Client::new()
+        .get(url)
+        .query(&[("client_id", &id), ("track_authorization", &track.track.track_authorization)])
+        .send()
+        .await?
+        .text()
+        .await?;
     let manifest: serde_json::Value = serde_json::from_str(&body)?;
 
     // The manifest JSON has a top-level "url" field pointing to the actual stream.
-    manifest["url"]
-        .as_str()
-        .map(String::from)
-        .ok_or_else(|| "Transcoding manifest has no url field".into())
+    manifest["url"].as_str().map(String::from).ok_or("Transcoding manifest has no url field".into())
 }
 
 /// Like (love) a track on SoundCloud. Needs the user's OAuth token.
-pub async fn like_track(
-    track_id: u64,
-    token: &str,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let client = reqwest::Client::new();
-    client
-        .put(format!("https://api.soundcloud.com/tracks/{}/love", track_id))
-        .header("Authorization", format!("OAuth {}", token))
-        .send()
-        .await?
-        .error_for_status()?;
-    Ok(())
+pub async fn like_track(track_id: u64, token: &str) -> SCResult<()> {
+    let id = client_id().await?;
+    let client = SoundCloudClient::new(Some(id.clone()), Some(token.to_string())).await?;
+    let me = client.get_me().await?;
+
+    let r = reqwest::Client::new()
+    .put(format!(
+        "https://api-v2.soundcloud.com/users/{}/track_likes/{}",
+        me.user.id, track_id
+    ))
+    .query(&[("client_id", &id)])
+    .header("Authorization", format!("OAuth {}", token))
+    .header("User-Agent", rsoundcloud_user_agent())
+    .body("")
+    .send()
+    .await?;
+
+    if r.status().is_success() {
+        Ok(())
+    } else {
+        Err(format!("like failed: {}", r.status()).into())
+    }
+}
+
+fn rsoundcloud_user_agent() -> &'static str {
+    rsoundcloud::DEFAULT_USER_AGENT
 }
 
 /// Remove a like from a track on SoundCloud.
-pub async fn unlike_track(
-    track_id: u64,
-    token: &str,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let client = reqwest::Client::new();
-    client
-        .delete(format!("https://api.soundcloud.com/tracks/{}/love", track_id))
+pub async fn unlike_track(track_id: u64, token: &str) -> SCResult<()> {
+    let id = client_id().await?;
+
+    // Try the official public API first (with proper headers).
+    let resp = reqwest::Client::new()
+        .delete(format!("https://api.soundcloud.com/likes/tracks/{}", track_id))
+        .query(&[("client_id", &id)])
         .header("Authorization", format!("OAuth {}", token))
+        .header("Accept", "application/json; charset=utf-8")
+        .header(
+            "User-Agent",
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        )
         .send()
-        .await?
-        .error_for_status()?;
-    Ok(())
+        .await;
+
+    match resp {
+        Ok(r) if r.status().is_success() => Ok(()),
+        Ok(r) => {
+            let status = r.status();
+            let body = r.text().await.unwrap_or_default();
+            Err(format!("unlike failed: {} {}", status, body).into())
+        }
+        Err(e) => Err(format!("unlike request failed: {}", e).into()),
+    }
+}
+
+/// Resolve a SoundCloud URL to a track ID via the `/resolve` endpoint.
+pub async fn resolve_url(url: &str) -> SCResult<Option<u64>> {
+    let id = client_id().await?;
+    let client = SoundCloudClient::new(Some(id), None).await?;
+    let track = client.resolve_track(url).await?;
+    Ok(Some(track.track.id))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use rsoundcloud::MeApi;
+
+    #[tokio::test]
+    async fn resolves_a_track_url() {
+        let got = resolve_url("https://soundcloud.com/973badvibezgirl/beauty-sleep_inst").await;
+        println!("{got:?}");
+        assert!(matches!(got, Ok(Some(_))));
+    }
 
     #[tokio::test]
     #[ignore] // needs SOUNDCLOUD_TOKEN in the environment
