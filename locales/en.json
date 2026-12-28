@@ -1275,6 +1275,8 @@
 			"auto_backup_failed": "Automatic backup needs attention. Limusic will retry: {error}",
 			"auto_backup_load_failed": "Could not load automatic backup settings.",
 			"auto_backup_save_failed": "Could not save automatic backup settings: {error}",
+			"soundcloud_token": "SoundCloud token",
+			"soundcloud_token_hint": "Lets LiCloud load your likes and play tracks as you. It's the oauth_token cookie from soundcloud.com. Keep it secret, like a password.",
 			"auto_backup_invalid_interval": "Choose a whole number between 1 and {max}.",
 			"auto_backup_open": "Open folder",
 			"auto_backup_next": "Next backup around {date}",
