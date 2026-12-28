@@ -26,6 +26,7 @@ use innertube::models::browse::SearchSuggestions;
 use innertube::SongItem;
 use limusic_core::listentogether::invite;
 use limusic_core::pages;
+use limusic_core::sc;
 use limusic_core::spotify;
 use limusic_core::ytlink::{self, LinkTarget};
 
@@ -112,18 +113,23 @@ fn picks(hows: &[How], items: usize, queries: usize, searchable: bool) -> Vec<Pi
         .collect()
 }
 
-/// Something a pasted link opens: a YouTube Music page or song, a Listen Together room, or a
-/// Spotify link, found on YouTube Music or imported.
+/// Something a pasted link opens: a YouTube Music page or song, a Listen Together room, a
+/// Spotify link, or a SoundCloud track URL.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Link {
     Yt(LinkTarget),
     Room(String),
     Spotify(String, spotify::LinkKind),
+    /// A SoundCloud track URL that needs resolving via the SC API.
+    SoundCloud(String),
 }
 
 pub(super) fn link_of(text: &str) -> Option<Link> {
     if invite::parse_link(text).is_some() {
         return Some(Link::Room(text.trim().to_owned()));
+    }
+    if let Some(url) = sc::is_soundcloud_url(text) {
+        return Some(Link::SoundCloud(url));
     }
     if let Some((kind, _)) = spotify::parse_link(text) {
         return Some(Link::Spotify(text.trim().to_owned(), kind));
@@ -188,7 +194,8 @@ pub(super) struct Offer {
 impl Offer {
     pub(super) fn new(text: &str, link: Link, copied: bool, cx: &App) -> Self {
         let song = matches!(&link, Link::Yt(LinkTarget { kind: "song", .. }))
-            || matches!(link, Link::Spotify(_, spotify::LinkKind::Track));
+            || matches!(link, Link::Spotify(_, spotify::LinkKind::Track))
+            || matches!(link, Link::SoundCloud(_));
         let hows = hows(
             song,
             song && has_queue(cx),
@@ -272,6 +279,7 @@ pub(super) fn launch(args: &[String]) -> Launch {
     let rank = |link: &Link| match link {
         Link::Room(_) => 0,
         Link::Spotify(..) => 1,
+        Link::SoundCloud(_) => 1,
         Link::Yt(_) => 2,
     };
     match given.iter().filter_map(|a| Some((a, link_of(a)?))).min_by_key(|(_, link)| rank(link)) {
@@ -287,6 +295,21 @@ pub(super) fn open_link(link: Link, how: How, window: &mut Window, cx: &mut App)
     let target = match link {
         Link::Room(text) => return together::open_invite(text, window, cx),
         Link::Spotify(text, _) => return super::import::open_link(text, how, window, cx),
+        Link::SoundCloud(url) => {
+            let url = url.clone();
+            nav::open_player(cx);
+            nav::try_run(cx, move |st| async move {
+                // The whole track (title, artist, cover); an error reaches the user instead of vanishing.
+                let song = sc::resolve_url(&url).await?;
+                if matches!(how, How::Open | How::Radio | How::Now) {
+                    st.play_now(song, None).await;
+                } else {
+                    nav::add(&st, vec![song], how == How::Next, None, None).await;
+                }
+                Ok(None)
+            });
+            return;
+        }
         Link::Yt(target) => target,
     };
     match target.kind {
@@ -341,6 +364,7 @@ fn link_kind(link: &Link) -> String {
             spotify::LinkKind::Artist => "common.artist_singular",
             spotify::LinkKind::Playlist => "common.playlist_singular",
         }),
+        Link::SoundCloud(_) => t("common.song_singular"),
         Link::Yt(target) => t(match target.kind {
             "song" => "common.song_singular",
             "album" => "common.album_singular",

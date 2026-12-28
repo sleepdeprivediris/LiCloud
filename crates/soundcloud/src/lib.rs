@@ -42,7 +42,7 @@ fn safe_format_rank(t: &Transcoding) -> Option<u32> {
 
     // Skip anything that isn't a basic progressive or simple HLS AAC stream.
     // Known-safe formats:
-    //   - audio/mp4 with codecs="mp4a.*" (AAC in MP4) — returns a direct .m3u8 → audio URL
+    //   - audio/mp4 with codecs="mp4a.*" (AAC in MP4) returns a direct .m3u8 → audio URL
     //   - audio/aac (raw AAC)
     // Skip: DASH, CTR-encrypted HLS, CBC-encrypted HLS, opus/MP3 variants that need special handling
     if protocol.contains("dash") {
@@ -53,7 +53,7 @@ fn safe_format_rank(t: &Transcoding) -> Option<u32> {
     }
     // Accept AAC in MP4 (the most common safe format).
     // Use the preset name (e.g. "aac_160k", "aac_96k") for ranking since the quality
-    // field is unreliable — it uses labels like "sq"/"lq" that don't distinguish bitrate.
+    // field is unreliable, it uses labels like "sq"/"lq" that don't distinguish bitrate.
     if mime.contains("mp4") && mime.contains("mp4a") {
         return Some(match t.preset.to_lowercase().as_str() {
             p if p.contains("160k") => 3,
@@ -66,7 +66,7 @@ fn safe_format_rank(t: &Transcoding) -> Option<u32> {
         return Some(0);
     }
 
-    // Unknown format — don't risk it
+    // Unknown format, don't risk it
     None
 }
 
@@ -335,11 +335,10 @@ pub async fn unlike_track(track_id: u64, token: &str) -> SCResult<()> {
 }
 
 /// Resolve a SoundCloud URL to a track ID via the `/resolve` endpoint.
-pub async fn resolve_url(url: &str) -> SCResult<Option<u64>> {
+pub async fn resolve_url(url: &str) -> SCResult<ScTrack> {
     let id = client_id().await?;
     let client = SoundCloudClient::new(Some(id), None).await?;
-    let track = client.resolve_track(url).await?;
-    Ok(Some(track.track.id))
+    Ok(to_sc(client.resolve_track(url).await?))
 }
 
 #[cfg(test)]
@@ -348,10 +347,19 @@ mod tests {
     use rsoundcloud::MeApi;
 
     #[tokio::test]
+    #[ignore] // needs SOUNDCLOUD_TOKEN in the environment
+    async fn stream_with_and_without_token() {
+        let track = 2433020955; // atelier dessin
+        let token = std::env::var("SOUNDCLOUD_TOKEN").expect("set SOUNDCLOUD_TOKEN first");
+        println!("without token: {:?}", get_stream_url(track, None).await.map(|u| u.len()));
+        println!("with token:    {:?}", get_stream_url(track, Some(token)).await.map(|u| u.len()));
+    }
+
+    #[tokio::test]
     async fn resolves_a_track_url() {
         let got = resolve_url("https://soundcloud.com/973badvibezgirl/beauty-sleep_inst").await;
-        println!("{got:?}");
-        assert!(matches!(got, Ok(Some(_))));
+        println!("{:?}", got.as_ref().map(|t| (&t.artist, &t.title)));
+        assert!(got.is_ok());
     }
 
     #[tokio::test]

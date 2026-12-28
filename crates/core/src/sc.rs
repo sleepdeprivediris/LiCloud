@@ -1,8 +1,10 @@
 //! SoundCloud tracks inside core: ids look like "SOUNDCLOUD:<track number>".
 
+use reqwest::Url;
+use std::collections::HashMap;
+
 use crate::orchestrator::PlaybackData;
 use innertube::SongItem;
-use std::collections::HashMap;
 
 pub const SC_PREFIX: &str = "SOUNDCLOUD:";
 
@@ -12,6 +14,68 @@ pub fn is_soundcloud(video_id: &str) -> bool {
 
 pub fn track_id(video_id: &str) -> Option<u64> {
     video_id.strip_prefix(SC_PREFIX)?.parse().ok()
+}
+
+/// Whether `input` looks like a SoundCloud track URL.
+/// Returns the trimmed URL string if so, `None` otherwise.
+/// This is synchronous — it does not make any network requests.
+pub fn is_soundcloud_url(input: &str) -> Option<String> {
+    let text = input.trim();
+    if text.is_empty() || text.contains(char::is_whitespace) {
+        return None;
+    }
+
+    // Handle bare `soundcloud:123456` scheme format.
+    if let Some(rest) = text.strip_prefix("soundcloud:") {
+        let rest = rest.trim();
+        if rest.parse::<u64>().is_ok() {
+            return Some(text.to_owned());
+        }
+        // Could be a slug like `soundcloud:artist/track` — treat as URL.
+        if !rest.is_empty() && !rest.contains(char::is_whitespace) {
+            return Some(text.to_owned());
+        }
+    }
+
+    let has_scheme = text.get(..7).is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+        || text.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"));
+    let url_input = if has_scheme { text.to_owned() } else { format!("https://{text}") };
+    let u = Url::parse(&url_input).ok()?;
+    let host = u.host_str()?;
+
+    // Accept soundcloud.com and on.soundcloud.com (short links).
+    if host != "soundcloud.com" && host != "on.soundcloud.com" {
+        return None;
+    }
+
+    // Skip non-track paths.
+    let path = u.path().trim_start_matches('/');
+    if path.is_empty() || path == "/" {
+        return None;
+    }
+    let segs: Vec<&str> = path.split('/').collect();
+
+    // on.soundcloud.com short links: single segment after host.
+    if host == "on.soundcloud.com" && segs.len() == 1 && !segs[0].is_empty() {
+        return Some(text.to_owned());
+    }
+
+    // soundcloud.com/artist/track or /sets/playlist etc.
+    // Require at least two path segments for full domain.
+    if host == "soundcloud.com" && segs.len() < 2 {
+        return None;
+    }
+
+    Some(text.to_owned())
+}
+
+/// Resolve a SoundCloud URL to a track ID via the API.
+/// A pasted SoundCloud link as a ready-to-play song (title, artist, cover, length).
+pub async fn resolve_url(url: &str) -> Result<SongItem, String> {
+    soundcloud::resolve_url(url)
+    .await
+    .map(|t| to_song(&t))
+    .map_err(|e| e.to_string())
 }
 
 /// Build what the player needs to play a SoundCloud track.

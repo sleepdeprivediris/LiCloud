@@ -7680,6 +7680,11 @@ fn merge_radio(
 fn skip_reason(e: &ResolveError) -> &'static str {
     match e {
         ResolveError::UploadUnavailable(_) | ResolveError::SignInRequired(_) => "sign-in needed",
+        // Keep SoundCloud's own reason in the log; the toast only has room for a word.
+        ResolveError::SoundCloudFailed(why) => {
+            tracing::warn!(error = %why, "SoundCloud resolve failed");
+            "SoundCloud error"
+        }
         _ => "unavailable",
     }
 }
